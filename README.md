@@ -65,6 +65,9 @@ You can also use `ollama_path` to generate a summary of all models and their siz
 #!/bin/bash
 # Usage: ./list_sizes.sh
 
+# export the path to the ollama models
+export OLLAMA_MODELS="${OLLAMA_MODELS:-"$HOME/.ollama/models"}"
+
 echo "Model Name | Size"
 echo "-----------|-----"
 ./ollama_path | while read -r line; do
