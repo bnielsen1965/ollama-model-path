@@ -4,18 +4,18 @@
 #include <stdio.h>
 
 #if defined(_WIN32) || defined(_WIN64)
-    #define OLLAMA_MODELS "C:\\Users\\%USERNAME%\\.ollama\\models\\"
+    #define OLLAMA_MODELS "C:\\Users\\%USERNAME%\\.ollama\\"
     #define OLLAMA_MANIFESTS_PATH "manifests\\registry.ollama.ai\\library"
     #define OLLAMA_BLOBS_PATH "blobs"
     #define PATH_SEP_CHAR '\\'
 #elif __APPLE__
     #define OLLAMA_MODELS "/usr/local/share/ollama/models/"
-    #define OLLAMA_MANIFESTS_PATH "manifests/registry.ollama.ai/library"
+    #define OLLAMA_MANIFESTS_PATH "manifests/registry.ollama.ai"
     #define OLLAMA_BLOBS_PATH "blobs"
     #define PATH_SEP_CHAR '/'
 #else
     #define OLLAMA_MODELS "/usr/share/ollama/models/"
-    #define OLLAMA_MANIFESTS_PATH "manifests/registry.ollama.ai/library"
+    #define OLLAMA_MANIFESTS_PATH "manifests/registry.ollama.ai"
     #define OLLAMA_BLOBS_PATH "blobs"
     #define PATH_SEP_CHAR '/'
 #endif

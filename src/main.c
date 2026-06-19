@@ -113,174 +113,221 @@ char* read_file_to_string(const char* path) {
     return content;
 }
 
+
 /**
- * Process all manifests in the given directory and print the corresponding blob paths.
+ * Search for model manifests in a model family directory and process each manifest with the handler.
  *
- * This function iterates through each manifest file, extracts its digest, and
- * prints a summary of the model name, entry name, and the path to its blob.
+ * This function iterates through the model family directory and passes the model manifest details to the handler function.
  *
- * @param manifest_dir The path to the directory containing manifests.
+ * @param model_family_path The path to the model family directory containing model manifest files.
  * @param blob_base_dir The base path for blob storage.
+ * @param handler A pointer to a handler function that will process any model manifests that are discovered.
  */
-void process_manifests(const char* manifest_dir, const char* blob_base_dir) {
-    DIR* models_dir = opendir(manifest_dir);
-    if (!models_dir) {
-        perror("Failed to open manifests directory");
+void process_manifests_dir(DIR* model_family_path, char* model_name, char* model_path, const char* blob_base_dir, void (*handler)(char* model_family, char* model_name, char* model_path)) {
+    // loop through manifest model files
+    struct dirent* entry;
+    while ((entry = readdir(model_family_path)) != NULL) {
+        // Skip "." and ".."
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        // skip if not a manifest model directory
+        if (entry->d_type == DT_DIR) {
+            continue;
+        }
+        
+        if (strlen(model_path) + strlen(entry->d_name) + 1 > PATH_MAX) {
+            fprintf(stderr, "Path for %s is too long.\n", entry->d_name);
+            continue;
+        }
+        char path[PATH_MAX];
+        snprintf(path, PATH_MAX, "%s%c%s", model_path, PATH_SEP_CHAR, entry->d_name);
+
+        char* content = read_file_to_string(path);
+        if (!content) {
+            continue;
+        }
+
+        // Parse the JSON and extract the digest from the model layer
+        char *hash = NULL;
+        cJSON* root = cJSON_ParseWithOpts(content, NULL, false);
+        if (root != NULL) {
+            hash = extract_manifest_digest(root);
+            cJSON_Delete(root);
+        }
+
+        free(content);
+
+        if (hash != NULL) {
+            char* blob_path = construct_blob_path(hash, blob_base_dir);
+            if (blob_path != NULL) {
+                handler(model_name, entry->d_name, blob_path);
+                free(blob_path);
+            }
+            free(hash);
+        }
+    }
+}
+
+/**
+ * Search for model families in a model library directory and process each family directory.
+ *
+ * This function iterates through the model library directory and passes the modedl family path
+ * to the next manifest function for processing.
+ *
+ * @param model_library_path The path to the library directory containing model family directories.
+ * @param blob_base_dir The base path for blob storage.
+ * @param handler A pointer to a handler function that will process any model manifests that are discovered.
+ */
+void process_manifests_library(char* model_library_path, const char* blob_base_dir, void (*handler)(char* model_family, char* model_name, char* model_path)) {
+    DIR* models_library_dir = opendir(model_library_path);
+    if (!models_library_dir) {
+        perror("Failed to open model manifests directory");
         return;
     }
 
-    // loop through directory entries looking for model paths
+    // loop through directory entries looking for model library directories
     struct dirent* model_entry;
-    while ((model_entry = readdir(models_dir)) != NULL) {
+    while ((model_entry = readdir(models_library_dir)) != NULL) {
         // Skip "." and ".."
         if (strcmp(model_entry->d_name, ".") == 0 || strcmp(model_entry->d_name, "..") == 0) {
             continue;
         }
+
         // skip if not a manifest model directory
         if (model_entry->d_type != DT_DIR) {
             continue;
         }
 
-        if (strlen(manifest_dir) + strlen(model_entry->d_name) + 1 > PATH_MAX) {
+        // skip if the path is too long
+        if (strlen(model_library_path) + strlen(model_entry->d_name) + 1 > PATH_MAX) {
             fprintf(stderr, "Path for %s is too long.\n", model_entry->d_name);
             continue;
         }
+
+        // construct the path to the model library directory
         char model_path[PATH_MAX];
-        snprintf(model_path, PATH_MAX, "%s%c%s", manifest_dir, PATH_SEP_CHAR, model_entry->d_name);
+        snprintf(model_path, PATH_MAX, "%s%c%s", model_library_path, PATH_SEP_CHAR, model_entry->d_name);
         DIR* model_dir = opendir(model_path);
         if (!model_dir) {
             perror("Failed to open manifest model directory");
             continue;
         }
 
-        // loop through manifest model files
-        struct dirent* entry;
-        while ((entry = readdir(model_dir)) != NULL) {
-            // Skip "." and ".."
-            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-                continue;
-            }
-            // skip if not a manifest model directory
-            if (entry->d_type == DT_DIR) {
-                continue;
-            }
-            
-            if (strlen(model_path) + strlen(entry->d_name) + 1 > PATH_MAX) {
-                fprintf(stderr, "Path for %s is too long.\n", entry->d_name);
-                continue;
-            }
-            char path[PATH_MAX];
-            snprintf(path, PATH_MAX, "%s%c%s", model_path, PATH_SEP_CHAR, entry->d_name);
-
-            char* content = read_file_to_string(path);
-            if (!content) {
-                continue;
-            }
-
-            // Parse the JSON and extract the digest from the model layer
-            char *hash = NULL;
-            cJSON* root = cJSON_ParseWithOpts(content, NULL, false);
-            if (root != NULL) {
-                hash = extract_manifest_digest(root);
-                cJSON_Delete(root);
-            }
-
-            free(content);
-
-            if (hash != NULL) {
-                char* blob_path = construct_blob_path(hash, blob_base_dir);
-                if (blob_path != NULL) {
-                    printf("%s:%s %s\n", model_entry->d_name, entry->d_name, blob_path);
-                    free(blob_path);
-                }
-                free(hash);
-            }
-
-        }
+        // process the manifest files in the directory
+        process_manifests_dir(model_dir, model_entry->d_name, model_path, blob_base_dir, handler);
     }
-    closedir(models_dir);
+    closedir(models_library_dir);
 }
 
 /**
- * Search for a specific model in the manifests directory and return its blob hash.
+ * Search for model libraries in manifest directories and process each library directory.
+ *
+ * This function iterates through each manifest library directory and passes the library path
+ * to the next manifest function for processing.
+ *
+ * @param manifest_libraries_path The path to the directory containing manifest libraries.
+ * @param blob_base_dir The base path for blob storage.
+ * @param handler A pointer to a handler function that will process any model manifests that are discovered.
+ */
+void process_manifests(const char* manifest_libraries_path, const char* blob_base_dir, void (*handler)(char* model_family, char* model_name, char* model_path)) {
+    DIR* manifests_dir = opendir(manifest_libraries_path);
+    if (!manifests_dir) {
+        perror("Failed to open manifests directory");
+        return;
+    }
+
+    // loop through directory entries looking for model library directories
+    struct dirent* library_entry;
+    while ((library_entry = readdir(manifests_dir)) != NULL) {
+        // Skip "." and ".."
+        if (strcmp(library_entry->d_name, ".") == 0 || strcmp(library_entry->d_name, "..") == 0) {
+            continue;
+        }
+
+        // skip if not a manifest model directory
+        if (library_entry->d_type != DT_DIR) {
+            continue;
+        }
+
+        // skip if the path is too long
+        if (strlen(manifest_libraries_path) + strlen(library_entry->d_name) + 1 > PATH_MAX) {
+            fprintf(stderr, "Path for %s is too long.\n", library_entry->d_name);
+            continue;
+        }
+
+        // construct the path to the model library directory
+        char model_library_path[PATH_MAX];
+        snprintf(model_library_path, PATH_MAX, "%s%c%s", manifest_libraries_path, PATH_SEP_CHAR, library_entry->d_name);
+        process_manifests_library(model_library_path, blob_base_dir, handler);
+    }
+    closedir(manifests_dir);
+}
+
+
+
+
+/**
+ * Handler to print manifest model.
+ *
+ * A manifest handler function that prints out details about the model.
+ *
+ * @param model_family The name of the model family, i.e. "llama3.1"
+ * @param model_name The sub-name of the model, i.e. "8b"
+ * @param model_path The path to the model's blob file.
+ */
+void print_manifest_model(char* model_family, char* model_name, char* model_path) {
+    printf("%s:%s %s\n", model_family, model_name, model_path);
+}
+
+/**
+ * Parse the manifests and print out the model names and path to the model blob.
  *
  * @param manifest_dir The path to the manifests directory
  * @param blob_base_dir The base path for blob storage
- * @param model_name The name of the model to search for (e.g., "llama2")
- * @return The blob hash if found, or NULL if not found
  */
-
-char* find_model_blob_path(const char* manifest_dir, const char* blob_base_dir, const char* model_name) {
-    char *hash = NULL;
-    DIR* manifests_dir = opendir(manifest_dir);
-    if (!manifests_dir) {
-        fprintf(stderr, "Failed to open manifests directory: %s\n", manifest_dir);
-        return NULL;
-    }
-
-    // use ':' delimiter to find model file name from model_name
-    char* model_file = strchr(model_name, ':');
-    if (!model_file) {
-        fprintf(stderr, "Invalid model name %s, expected a name with a : delimiter, i.e. llama3.1:4b\n", model_name);
-        return NULL;
-    }
-    model_file[0] = '\0';
-    model_file += 1;
-
-    struct dirent* manifest_entry;
-    while ((manifest_entry = readdir(manifests_dir)) != NULL) {
-        // Skip "." and ".."
-        if (strcmp(manifest_entry->d_name, ".") == 0 || strcmp(manifest_entry->d_name, "..") == 0) {
-            continue;
-        }
-
-        // check for model_name match
-        if (strncmp(model_name, manifest_entry->d_name, PATH_MAX)) {
-            continue;
-        }
-
-        char model_path[PATH_MAX];
-        snprintf(model_path, PATH_MAX, "%s%c%s", manifest_dir, PATH_SEP_CHAR, manifest_entry->d_name);
-        DIR* model_dir = opendir(model_path);
-        if (!model_dir) {
-            continue;
-        }
-
-        // Look for the manifest.json file
-        struct dirent* entry;
-        while ((entry = readdir(model_dir)) != NULL) {
-            if (strcmp(entry->d_name, model_file) == 0) {
-                char manifest_path[PATH_MAX * 2];
-                snprintf(manifest_path, PATH_MAX * 2, "%s%c%s", model_path, PATH_SEP_CHAR, entry->d_name);
-
-                char* content = read_file_to_string(manifest_path);
-                if (!content) {
-                    continue;
-                }
-
-                // Parse JSON to extract the model name from the manifest
-                cJSON* root = cJSON_ParseWithOpts(content, NULL, false);
-                if (root != NULL) {
-                    hash = extract_manifest_digest(root);
-                    cJSON_Delete(root);
-                }
-            }
-        }
-        closedir(model_dir);
-    }
-    closedir(manifests_dir);
-
-    if (hash != NULL) {
-        char* blob_path = construct_blob_path(hash, blob_base_dir);
-        if (blob_path != NULL) {
-            free(hash);
-            return blob_path;
-        }
-    }
-
-    fprintf(stderr, "Model '%s:%s' not found in manifests.\n", model_name, model_file);
-    return NULL;
+void print_manifests(const char* manifest_path, const char* blob_base_dir) {
+  process_manifests(manifest_path, blob_base_dir, &print_manifest_model);
 }
+
+
+/**
+ * Handler for model search.
+ *
+ * A manifest handler function that checks the provided manfiest entry to 
+ * see if it matches the request moedl search and prints the blob path if 
+ * they match and sets the model matched flag.
+ *
+ * @param model_family The name of the model family, i.e. "llama3.1"
+ * @param model_name The sub-name of the model, i.e. "8b"
+ * @param model_path The path to the model's blob file.
+ */
+const char* match_model;
+int model_matched;
+void print_model_match(char* model_family, char* model_name, char* model_path) {
+    char model_str[PATH_MAX];
+    snprintf(model_str, PATH_MAX, "%s:%s", model_family, model_name);
+    if (match_model == NULL || strcmp(model_str, match_model) != 0) return;
+    printf("%s\n", model_path);
+    model_matched = 1;
+}
+
+/**
+ * Search for a specific model in the manifests directory and print the blob file path.
+ *
+ * @param manifest_dir The path to the manifests directory
+ * @param blob_base_dir The base path for blob storage
+ * @param model_name The name of the model to search for (e.g., "llama3.1:8b")
+ * @return Returns 1 on success, 0 on failure to find a match
+ */
+int print_model_path(const char* manifest_path, const char* blob_base_dir, const char* model_name) {
+    model_matched = 0;
+    match_model = model_name;
+    process_manifests(manifest_path, blob_base_dir, &print_model_match);
+    match_model = NULL;
+    return model_matched;
+}
+
 
 /**
  * Retrieve the system configuration for paths.
@@ -335,6 +382,9 @@ OllamaConfig get_config() {
     return config;
 }
 
+
+
+
 /**
  * Main entry point for the application.
  *
@@ -346,6 +396,7 @@ OllamaConfig get_config() {
  * @return Returns 0 on success, or 1 if an error occurs.
  */
 int main(int argc, char** argv) {
+    match_model = NULL;
     const char* model_name = NULL;
 
     // Parse command line arguments for -m option
@@ -360,16 +411,11 @@ int main(int argc, char** argv) {
 
     // If -m flag was provided, search for that specific model
     if (model_name != NULL) {
-        char* blob_path = find_model_blob_path(config.manifest_dir, config.blob_dir, model_name);
-        printf("%s\n", blob_path);
-        if (blob_path) {
-            free(blob_path);
-            return 0;
-        }
+        if (print_model_path(config.manifest_dir, config.blob_dir, model_name)) return 0;
         return 1;
     }
 
     fprintf(stderr, "Scanning manifests in: %s\n", config.manifest_dir);
-    process_manifests(config.manifest_dir, config.blob_dir);
+    print_manifests(config.manifest_dir, config.blob_dir);
     return 0;
 }
